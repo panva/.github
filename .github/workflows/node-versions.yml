@@ -23,9 +23,13 @@ jobs:
         run: |
           wget -q https://raw.githubusercontent.com/actions/node-versions/refs/heads/main/versions-manifest.json
           wget -q https://raw.githubusercontent.com/nodejs/Release/main/schedule.json
+          wget -q -O releases.json https://nodejs.org/dist/index.json
+          wget -q -O rc.json https://nodejs.org/download/rc/index.json
           matrix=$(jq -c \
             --arg now "$(date -u +%Y-%m-%d)" \
             --slurpfile schedule schedule.json \
+            --slurpfile releases releases.json \
+            --slurpfile rc rc.json \
             '
               . as $versions
               | ($versions | max_by(.version | split(".") | map(tonumber))) as $latest
@@ -43,6 +47,21 @@ jobs:
                 )
               | unique
               | if $latest.lts then . else . + ["current"] end
+              | ($releases[0]
+                  | map(select(.version | contains("-") | not))
+                  | map(.version | ltrimstr("v") | split(".")[0] | tonumber)
+                  | max) as $stableMajor
+              | . + ([
+                  ($releases[0] + $rc[0])[]
+                  | select(.version | contains("-"))
+                  | select((.version | ltrimstr("v") | split(".")[0] | tonumber)
+                      > $stableMajor)
+                  | select(.version | ltrimstr("v") | split(".")[0] | tonumber >= ${{ inputs.min }})
+                ]
+                | max_by(.version | ltrimstr("v") | split("-")
+                    | [(.[0] | split(".") | map(tonumber)),
+                       (.[1] | split(".") | map(tonumber? // .))])
+                | [.version // empty | ltrimstr("v")])
             ' \
             versions-manifest.json)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
